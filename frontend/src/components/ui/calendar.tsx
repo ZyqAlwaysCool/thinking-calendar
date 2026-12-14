@@ -8,26 +8,37 @@ export const Calendar = ({ className, classNames, showOutsideDays = true, ...pro
   <DayPicker
     showOutsideDays={showOutsideDays}
     locale={props.locale ?? zhCN}
-    className={cn('rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-950', className)}
+    className={cn(
+      'rounded-xl border border-gray-200/90 bg-white p-4 shadow-subtle dark:border-gray-800 dark:bg-gray-900/60',
+      className
+    )}
     classNames={{
       months: 'flex flex-col space-y-4',
-      month: 'space-y-4',
-      caption: 'flex justify-between px-2 text-sm font-medium text-gray-800 dark:text-gray-100',
-      caption_label: 'text-base font-semibold',
-      nav: 'flex items-center space-x-2',
-      nav_button:
-        'inline-flex items-center justify-center h-8 w-8 rounded-lg text-gray-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-900 transition-colors duration-150',
-      head_row: 'grid grid-cols-7 text-center text-xs text-gray-300',
-      head_cell: 'py-1',
-      row: 'grid grid-cols-7 text-center',
-      cell: 'relative p-1 text-sm',
-      day:
-        'flex items-center justify-center h-10 w-10 rounded-lg text-gray-700 dark:text-gray-50 hover:bg-gray-200 dark:hover:bg-gray-800 transition-colors duration-150',
-      day_selected:
-        'flex items-center justify-center h-10 w-10 rounded-lg bg-gray-900 text-white hover:bg-gray-800 dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-gray-200 transition-colors duration-150',
-      day_today: 'ring-2 ring-gray-900 dark:ring-gray-100',
+      month: 'space-y-3',
+      caption: 'flex items-center justify-between px-1 text-sm font-medium text-gray-900 dark:text-gray-100',
+      caption_label: 'text-sm font-semibold tracking-tight',
+      nav: 'flex items-center gap-1',
+      nav_button: [
+        'inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100',
+        'hover:text-gray-950 hover:scale-105 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-gray-50',
+        'transition-all duration-200'
+      ].join(' '),
+      head_row: 'grid grid-cols-7 text-center text-[11px] font-medium text-gray-400 dark:text-gray-500',
+      head_cell: 'py-1.5',
+      row: 'mt-0.5 grid grid-cols-7 text-center',
+      cell: 'relative p-0.5 text-sm',
+      day: [
+        'flex h-9 w-9 items-center justify-center rounded-lg text-sm text-gray-700 hover:bg-gray-100',
+        'hover:text-gray-950 hover:scale-105 dark:text-gray-200 dark:hover:bg-gray-800 dark:hover:text-gray-50',
+        'transition-all duration-200'
+      ].join(' '),
+      day_selected: [
+        'flex h-9 w-9 items-center justify-center rounded-lg bg-gray-900 text-white hover:bg-gray-800',
+        'dark:bg-gray-100 dark:text-gray-950 dark:hover:bg-white transition-all duration-200'
+      ].join(' '),
+      day_today: 'ring-1 ring-gray-900 font-semibold dark:ring-gray-100',
       day_outside: 'text-gray-300 dark:text-gray-700',
-      day_disabled: 'text-gray-300 opacity-60',
+      day_disabled: 'pointer-events-none text-gray-300 opacity-50 dark:text-gray-700',
       ...classNames
     }}
     {...props}

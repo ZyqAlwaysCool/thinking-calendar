@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { parseISO } from 'date-fns'
 import { toast } from 'react-hot-toast'
 import { api, extractErrorMessage, type ApiError } from '@/lib/api'
 import { PAGE_TEXT } from '@/lib/constants'
@@ -41,7 +42,7 @@ const setTimer = (expireAt: string, refresh: () => Promise<void>) => {
     clearTimeout(refreshTimer)
     refreshTimer = null
   }
-  const expireTime = new Date(expireAt).getTime()
+  const expireTime = parseISO(expireAt).getTime()
   const delay = expireTime - Date.now() - REFRESH_BUFFER_MS
   const nextDelay = delay > 0 ? delay : 2000
   refreshTimer = setTimeout(() => {
@@ -138,6 +139,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
   restoreSession: async () => {
+    const current = get()
+    if (current.user && current.token && current.expireAt && parseISO(current.expireAt).getTime() > Date.now()) {
+      if (current.initializing) set({ initializing: false })
+      return
+    }
     const stored = loadAuthStorage()
     if (stored.token) {
       set({
@@ -147,7 +153,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         refreshExpireAt: stored.refreshExpireAt
       })
       const now = Date.now()
-      const expireTime = new Date(stored.expireAt).getTime()
+      const expireTime = parseISO(stored.expireAt).getTime()
       if (expireTime > now) {
         setTimer(stored.expireAt, get().refreshAccessToken)
         try {
@@ -161,7 +167,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     // 尝试用 refresh_token 续期
     if (stored.refreshToken) {
-      const refreshExpire = new Date(stored.refreshExpireAt).getTime()
+      const refreshExpire = parseISO(stored.refreshExpireAt).getTime()
       if (refreshExpire > Date.now()) {
         set({
           refreshToken: stored.refreshToken,

@@ -1,62 +1,33 @@
 'use client'
 
-import { ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useRouter } from 'next/navigation'
+import { toast } from 'react-hot-toast'
 import { Sidebar } from './sidebar'
+import { Skeleton } from './ui/skeleton'
 import { useAuthStore } from '@/stores/use-auth-store'
 import { PAGE_TEXT } from '@/lib/constants'
-import { toast } from 'react-hot-toast'
+import { cn } from '@/lib/utils'
+
+const CommandPalette = dynamic(
+  () => import('./command-palette').then(mod => mod.CommandPalette),
+  { ssr: false }
+)
 
 type Props = {
   children: ReactNode
+  focusMode?: boolean
 }
 
-const UserMenu = () => {
-  const router = useRouter()
-  const { user, logout } = useAuthStore()
-  const [open, setOpen] = useState(false)
-  const name = user?.username || PAGE_TEXT.userMenuGuest
-  const short = name.slice(0, 1).toUpperCase()
-
-  const handleLogout = () => {
-    logout()
-    setOpen(false)
-    router.push('/')
-  }
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        aria-label={name}
-        className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 bg-white text-sm font-medium text-gray-800 transition-colors duration-150 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-100 dark:hover:bg-gray-900"
-        onClick={() => setOpen(current => !current)}
-      >
-        {short}
-      </button>
-      {open && (
-        <div className="absolute right-0 z-50 mt-2 w-48 rounded-xl border border-gray-200 bg-white p-2 text-sm shadow-lg dark:border-gray-800 dark:bg-gray-950">
-          <div className="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">{name}</div>
-          <button
-            type="button"
-            className="w-full rounded-md px-3 py-2 text-left text-gray-700 transition-colors duration-150 hover:bg-gray-100 hover:text-gray-950 dark:text-gray-200 dark:hover:bg-gray-900 dark:hover:text-gray-50"
-            onClick={handleLogout}
-          >
-            {PAGE_TEXT.userMenuLogout}
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export const PageShell = ({ children }: Props) => (
-  <ProtectedShell>{children}</ProtectedShell>
+export const PageShell = ({ children, focusMode = false }: Props) => (
+  <ProtectedShell focusMode={focusMode}>{children}</ProtectedShell>
 )
 
-const ProtectedShell = ({ children }: Props) => {
+const ProtectedShell = ({ children, focusMode = false }: Props) => {
   const router = useRouter()
   const { user, initializing, restoreSession, logout, refreshAccessToken, refreshToken } = useAuthStore()
+  const [commandOpen, setCommandOpen] = useState(false)
 
   useEffect(() => {
     void restoreSession()
@@ -83,19 +54,40 @@ const ProtectedShell = ({ children }: Props) => {
     }
   }, [user, router, initializing])
 
-  if (initializing || !user) return null
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen(prev => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  if (initializing) {
+    return (
+      <div className="min-h-screen bg-gray-50 px-6 py-8 dark:bg-gray-950 lg:pl-[288px]">
+        <div className="mx-auto max-w-[1200px] space-y-6">
+          <Skeleton className="h-12 w-56" />
+          <Skeleton className="h-32 w-full" />
+          <Skeleton className="h-96 w-full" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!user) return null
 
   return (
-    <div className="min-h-screen bg-gray-50/70 dark:bg-gray-950">
-      <Sidebar />
-      <main className="w-full lg:pl-[240px]">
-        <div className="mx-auto w-full max-w-[1440px] px-5 py-5 sm:px-7 lg:px-10 lg:py-8">
-          <div className="mb-6 flex justify-end">
-            <UserMenu />
-          </div>
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-950">
+      <Sidebar onOpenCommand={() => setCommandOpen(true)} hiddenDesktop={focusMode} />
+      <main className={cn('w-full transition-all duration-200', focusMode ? 'lg:pl-0' : 'lg:pl-[256px]')}>
+        <div className="mx-auto w-full max-w-[1380px] px-5 py-6 sm:px-7 lg:px-10 lg:py-8">
           {children}
         </div>
       </main>
+      {commandOpen ? <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} /> : null}
     </div>
   )
 }

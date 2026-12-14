@@ -1,209 +1,213 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { format, parseISO, isSameMonth, isAfter } from 'date-fns'
+import { useEffect, useMemo, useState } from 'react'
+import { format, isAfter, isSameMonth, parseISO } from 'date-fns'
 import { type DayContentProps } from 'react-day-picker'
 import ReactMarkdown from 'react-markdown'
+import { toast } from 'react-hot-toast'
+import { CalendarDays, Download, RotateCcw, Search, X } from 'lucide-react'
 import { PageShell } from '@/components/page-shell'
 import { PageHeader } from '@/components/page-header'
+import { RecordEditorDrawer } from '@/components/record-editor-drawer'
 import { Calendar } from '@/components/ui/calendar'
 import { Input } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Editor } from '@/components/editor'
-import { SaveStatus } from '@/components/save-status'
-import { ConfirmDeleteDialog } from '@/components/confirm-delete-dialog'
-import { useAutoSave } from '@/lib/use-auto-save'
-import { DIALOG_TEXT, PAGE_TEXT } from '@/lib/constants'
-import { extractErrorMessage } from '@/lib/api'
-import { formatDateLabel, formatShortDate, formatTime } from '@/lib/utils'
+import { PAGE_TEXT } from '@/lib/constants'
+import {
+  cn,
+  countContentChars,
+  formatDateLabel,
+  formatMonthLabel,
+  formatShortDate,
+  formatTime,
+  getTodayDate
+} from '@/lib/utils'
 import { useLogStore } from '@/stores/use-log-store'
-import { toast } from 'react-hot-toast'
 import { downloadMarkdown } from '@/lib/download-markdown'
-import { CalendarDays, Download, Search } from 'lucide-react'
 
 const HistoryPage = () => {
-  const { logs, fetchLogs, currentLog, fetchLogByDate, saveLog, loading, saving } = useLogStore()
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>(undefined)
-  const [displayMonth, setDisplayMonth] = useState<Date>(new Date())
-  const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState('')
+  const todayDate = useMemo(() => getTodayDate(), [])
+  const { logs, fetchLogs, loading } = useLogStore()
+  const [displayMonth, setDisplayMonth] = useState<Date>(todayDate)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [activeDate, setActiveDate] = useState('')
   const [query, setQuery] = useState('')
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [ready, setReady] = useState(false)
-  const [loadError, setLoadError] = useState('')
-  const loadRequestRef = useRef(0)
-
-  const loadEditorRecord = useCallback(async (date: string) => {
-    const request = ++loadRequestRef.current
-    setReady(false)
-    setLoadError('')
-    try {
-      const loaded = await fetchLogByDate(date)
-      if (request !== loadRequestRef.current) return
-      setDraft(loaded.content)
-      setReady(true)
-    } catch (error) {
-      if (request === loadRequestRef.current) {
-        setLoadError(extractErrorMessage(error, PAGE_TEXT.historyLoadRequired))
-      }
-    }
-  }, [fetchLogByDate])
 
   useEffect(() => {
-    void fetchLogs().catch(() => {})
+    const hasCache = useLogStore.getState().logs.length > 0
+    void fetchLogs(hasCache).catch(() => {})
   }, [fetchLogs])
 
   useEffect(() => {
-    const date = new URLSearchParams(window.location.search).get('date')
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return
-    const parsed = parseISO(date)
-    if (isAfter(parsed, new Date())) return
-    setDraft('')
-    setSelectedDate(parsed)
+    const dateParam = new URLSearchParams(window.location.search).get('date')
+    if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return
+    const parsed = parseISO(dateParam)
+    if (isAfter(parsed, todayDate)) return
     setDisplayMonth(parsed)
-    setOpen(true)
-    void loadEditorRecord(date)
-  }, [loadEditorRecord])
+    setActiveDate(dateParam)
+    setDrawerOpen(true)
+  }, [todayDate])
 
   const recordedDates = useMemo(() => logs.map(item => parseISO(item.date)), [logs])
   const logMap = useMemo(() => new Map(logs.map(item => [item.date, item])), [logs])
-
-  const selectedDateKey = selectedDate ? format(selectedDate, 'yyyy-MM-dd') : ''
-  const selectedLog = currentLog?.date === selectedDateKey ? currentLog : null
-
-  const { status, saveNow } = useAutoSave({
-    value: draft,
-    savedValue: selectedLog?.content ?? '',
-    enabled: open && ready && !!selectedDateKey,
-    canSave: value => value.trim().length > 0,
-    onSave: async nextContent => {
-      await saveLog({ date: selectedDateKey, content: nextContent }, true)
-    }
-  })
-
-  const openEditor = async (date: string) => {
-    const parsed = parseISO(date)
-    if (isAfter(parsed, new Date())) {
-      toast.error(PAGE_TEXT.futureDateForbidden)
-      return
-    }
-    setDraft('')
-    setSelectedDate(parsed)
-    setDisplayMonth(parsed)
-    setOpen(true)
-    await loadEditorRecord(date)
-  }
-
-  const handleSelect = async (date?: Date) => {
-    if (!date) return
-    await openEditor(format(date, 'yyyy-MM-dd'))
-  }
-
   const sortedLogs = useMemo(() => [...logs].sort((a, b) => (a.date < b.date ? 1 : -1)), [logs])
+
   const monthLogs = useMemo(
     () => sortedLogs.filter(item => isSameMonth(parseISO(item.date), displayMonth)),
     [sortedLogs, displayMonth]
   )
+
   const visibleLogs = useMemo(() => {
     const normalized = query.trim().toLowerCase()
     if (!normalized) return monthLogs
-    return sortedLogs.filter(item => item.date.includes(normalized) || item.content.toLowerCase().includes(normalized))
+    return sortedLogs.filter(
+      item => item.date.includes(normalized) || item.content.toLowerCase().includes(normalized)
+    )
   }, [query, monthLogs, sortedLogs])
 
-  const handleDialogChange = (value: boolean) => {
-    if (value) {
-      setOpen(true)
+  const openEditorForDate = (dateStr: string) => {
+    const parsed = parseISO(dateStr)
+    if (isAfter(parsed, todayDate)) {
+      toast.error(PAGE_TEXT.futureDateForbidden)
       return
     }
-    void (async () => {
-      if (ready) {
-        const saved = await saveNow()
-        if (!saved && draft.trim()) return
-      }
-      loadRequestRef.current += 1
-      setOpen(false)
-      setSelectedDate(undefined)
-      setDraft('')
-      setReady(false)
-      setLoadError('')
-    })()
+    setDisplayMonth(parsed)
+    setActiveDate(dateStr)
+    setDrawerOpen(true)
+  }
+
+  const handleCalendarSelect = (date?: Date) => {
+    if (!date) return
+    openEditorForDate(format(date, 'yyyy-MM-dd'))
   }
 
   const handleExportRecords = () => {
-    const content = sortedLogs.map(item => `# ${formatDateLabel(item.date)}\n\n${item.content}`).join('\n\n---\n\n')
-    downloadMarkdown('工作记录.md', content)
+    const markdown = sortedLogs
+      .map(item => `# ${formatDateLabel(item.date)}\n\n${item.content}`)
+      .join('\n\n---\n\n')
+    downloadMarkdown(PAGE_TEXT.historyExportFilename, markdown)
+    toast.success(PAGE_TEXT.exportSuccess)
   }
+
+  const selectedDateObj = activeDate ? parseISO(activeDate) : undefined
+  const isCurrentMonth = isSameMonth(displayMonth, todayDate)
 
   return (
     <PageShell>
       <PageHeader
-        eyebrow="记录"
-        title="历史"
-        description="按时间回看工作记录，搜索过去做过的事情。"
+        eyebrow={PAGE_TEXT.historyEyebrow}
+        title={PAGE_TEXT.historyTitle}
+        description={PAGE_TEXT.historyDescription}
         action={
-          <Button variant="outline" size="sm" className="gap-2" onClick={handleExportRecords} disabled={logs.length === 0}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={handleExportRecords}
+            disabled={logs.length === 0}
+          >
             <Download className="h-4 w-4" />
-            导出
+            {PAGE_TEXT.historyExportAction}
           </Button>
         }
       />
 
-      <div className="mb-7 flex max-w-xl items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+      <div className="mb-7 flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <Input
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder={PAGE_TEXT.searchRecords}
             aria-label={PAGE_TEXT.searchRecords}
-            className="pl-9"
+            className="pl-10 pr-9"
           />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label={PAGE_TEXT.searchClear}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition-colors duration-150"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </div>
+        {!isCurrentMonth && !query.trim() ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => setDisplayMonth(todayDate)}
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {PAGE_TEXT.historyBackCurrentMonth}
+          </Button>
+        ) : null}
       </div>
 
       {loading ? (
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_312px]">
           <div className="space-y-4">
             <Skeleton className="h-28 w-full" />
             <Skeleton className="h-28 w-full" />
             <Skeleton className="h-28 w-full" />
           </div>
-          <Skeleton className="h-[360px] w-full" />
+          <Skeleton className="h-[380px] w-full" />
         </div>
       ) : (
-        <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_312px]">
           <section className="min-w-0">
             <div className="mb-4 flex items-center justify-between">
-              <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                {query.trim() ? '搜索结果' : format(displayMonth, 'yyyy年M月')}
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  {query.trim() ? PAGE_TEXT.historySearchResultTitle : formatMonthLabel(displayMonth)}
+                </h2>
+                <Badge variant="secondary">
+                  {visibleLogs.length} {PAGE_TEXT.recordUnit}
+                </Badge>
               </div>
-              <div className="text-xs text-gray-400">{visibleLogs.length} 条记录</div>
             </div>
 
             {visibleLogs.length === 0 ? (
-              <div className="border-y border-dashed border-gray-200 py-16 text-center text-sm text-gray-400 dark:border-gray-800">
+              <div className="rounded-xl border border-dashed border-gray-200 bg-white px-6 py-16 text-center text-sm text-gray-400 dark:border-gray-800 dark:bg-gray-900/40 dark:text-gray-500">
                 {query.trim() ? PAGE_TEXT.noSearchResults : PAGE_TEXT.noLog}
               </div>
             ) : (
-              <div className="divide-y divide-gray-200 border-y border-gray-200 dark:divide-gray-800 dark:border-gray-800">
+              <div className="space-y-3">
                 {visibleLogs.map(item => (
                   <button
-                    key={item.id}
+                    key={item.id || item.date}
                     type="button"
-                    onClick={() => { void openEditor(item.date) }}
-                    className="group grid w-full gap-4 py-5 text-left transition-colors duration-150 hover:bg-gray-50/80 dark:hover:bg-gray-900/40 sm:grid-cols-[96px_minmax(0,1fr)] sm:px-2"
+                    onClick={() => openEditorForDate(item.date)}
+                    className={cn(
+                      'group block w-full rounded-xl border border-gray-200/90 bg-white p-5 text-left shadow-subtle',
+                      'hover:border-gray-300 hover:shadow-card dark:border-gray-800 dark:bg-gray-900/60',
+                      'dark:hover:border-gray-700 transition-all duration-200'
+                    )}
                   >
-                    <div>
-                      <div className="text-sm font-medium text-gray-900 dark:text-gray-100">{formatShortDate(item.date)}</div>
-                      <div className="mt-1 text-xs text-gray-400">{formatTime(item.updatedAt)}</div>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="mb-2 text-sm font-medium text-gray-900 dark:text-gray-100">{formatDateLabel(item.date)}</div>
-                      <div className="prose prose-sm prose-gray max-w-none overflow-hidden text-gray-500 line-clamp-3 dark:prose-invert dark:text-gray-400">
-                        <ReactMarkdown>{item.content || PAGE_TEXT.emptyLog}</ReactMarkdown>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3 dark:border-gray-800/80">
+                      <div className="flex items-center gap-2.5">
+                        <Badge variant="default" className="font-mono text-[11px]">
+                          {formatShortDate(item.date)}
+                        </Badge>
+                        <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                          {formatDateLabel(item.date)}
+                        </span>
                       </div>
+                      <div className="flex items-center gap-3 text-xs text-gray-400 dark:text-gray-500">
+                        <span>
+                          {countContentChars(item.content)} {PAGE_TEXT.wordUnit}
+                        </span>
+                        <span>
+                          {formatTime(item.updatedAt)} {PAGE_TEXT.lastUpdated}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="prose prose-sm prose-gray mt-3 max-w-none overflow-hidden text-gray-600 line-clamp-3 dark:prose-invert dark:text-gray-300">
+                      <ReactMarkdown>{item.content || PAGE_TEXT.emptyLog}</ReactMarkdown>
                     </div>
                   </button>
                 ))}
@@ -211,102 +215,67 @@ const HistoryPage = () => {
             )}
           </section>
 
-          <aside className="lg:sticky lg:top-8 lg:self-start">
-            <div className="mb-3 flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
-              <CalendarDays className="h-4 w-4" />
-              日期
+          <aside className="space-y-4 lg:sticky lg:top-8 lg:self-start">
+            <div className="rounded-xl border border-gray-200/90 bg-white p-4 shadow-subtle dark:border-gray-800 dark:bg-gray-900/60">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  {PAGE_TEXT.historyMonthSummary}
+                </span>
+                <span className="text-xs text-gray-400">{formatMonthLabel(displayMonth)}</span>
+              </div>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="text-2xl font-semibold tracking-tight text-gray-950 dark:text-gray-50">
+                  {monthLogs.length}
+                </span>
+                <span className="text-xs text-gray-400">{PAGE_TEXT.dayUnit}</span>
+              </div>
             </div>
-            <Calendar
-              mode="single"
-              selected={selectedDate}
-              month={displayMonth}
-              onMonthChange={month => setDisplayMonth(month ?? new Date())}
-              onSelect={handleSelect}
-              components={{
-                DayContent: ({ date }: DayContentProps) => {
-                  const hasLog = logMap.has(format(date, 'yyyy-MM-dd'))
-                  return (
-                    <div className="relative flex h-10 w-10 items-center justify-center">
-                      <span>{date.getDate()}</span>
-                      {hasLog ? <span className="absolute bottom-1.5 h-1 w-1 rounded-full bg-current opacity-70" /> : null}
-                    </div>
-                  )
-                }
-              }}
-              modifiers={{ recorded: recordedDates }}
-            />
+
+            <div>
+              <div className="mb-2.5 flex items-center gap-2 px-1 text-xs font-medium text-gray-500 dark:text-gray-400">
+                <CalendarDays className="h-3.5 w-3.5" />
+                {PAGE_TEXT.historyCalendarTitle}
+              </div>
+              <Calendar
+                mode="single"
+                selected={selectedDateObj}
+                month={displayMonth}
+                onMonthChange={month => setDisplayMonth(month ?? todayDate)}
+                onSelect={handleCalendarSelect}
+                disabled={{ after: todayDate }}
+                components={{
+                  DayContent: ({ date }: DayContentProps) => {
+                    const hasLog = logMap.has(format(date, 'yyyy-MM-dd'))
+                    return (
+                      <div className="relative flex h-9 w-9 items-center justify-center">
+                        <span>{date.getDate()}</span>
+                        {hasLog ? (
+                          <span className="absolute bottom-1 h-1 w-1 rounded-full bg-current opacity-80" />
+                        ) : null}
+                      </div>
+                    )
+                  }
+                }}
+                modifiers={{ recorded: recordedDates }}
+              />
+            </div>
           </aside>
         </div>
       )}
 
-      <Dialog open={open} onOpenChange={handleDialogChange}>
-        <DialogContent className="!left-auto !right-0 !top-0 !h-screen !w-full !max-w-[720px] !translate-x-0 !translate-y-0 !rounded-none !border-y-0 !border-r-0 p-0">
-          <div className="flex h-full flex-col">
-            <div className="border-b border-gray-200 px-6 py-5 dark:border-gray-800">
-              <DialogHeader>
-                <DialogTitle>
-                  {selectedDate ? formatDateLabel(format(selectedDate, 'yyyy-MM-dd')) : DIALOG_TEXT.editLog}
-                </DialogTitle>
-              </DialogHeader>
-              <div className="mt-2">
-                {ready && (selectedLog?.id || draft.trim()) ? (
-                  <SaveStatus status={status} onRetry={() => { void saveNow() }} />
-                ) : (
-                  <span className="text-xs text-gray-500 dark:text-gray-400" role="status">
-                    {loadError ? PAGE_TEXT.loadFail : ready ? PAGE_TEXT.historyEmptyLog : PAGE_TEXT.loading}
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="flex-1 overflow-y-auto px-6 py-5">
-              {loadError ? (
-                <div className="flex flex-col items-start gap-3">
-                  <p className="text-sm text-gray-600 dark:text-gray-300" role="alert">{loadError}</p>
-                  <Button
-                    variant="outline"
-                    className="hover:scale-105 transition-all duration-200 dark:border-gray-700"
-                    onClick={() => { void loadEditorRecord(selectedDateKey) }}
-                  >
-                    {PAGE_TEXT.retryLoad}
-                  </Button>
-                </div>
-              ) : ready ? (
-                <Editor value={draft} onChange={setDraft} quiet minHeight="calc(100vh - 210px)" />
-              ) : (
-                <Skeleton className="h-[60vh] w-full" />
-              )}
-            </div>
-            <div className="flex items-center justify-between border-t border-gray-200 px-6 py-4 dark:border-gray-800">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-gray-400 hover:text-red-600 dark:text-gray-600 dark:hover:text-red-400"
-                onClick={() => setDeleteOpen(true)}
-                disabled={!ready || !selectedLog?.id || saving}
-              >
-                {PAGE_TEXT.deleteRecord}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => handleDialogChange(false)} disabled={saving}>
-                {DIALOG_TEXT.close}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDeleteDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        onConfirm={async () => {
-          if (!selectedDate) return
-          await saveLog({ date: format(selectedDate, 'yyyy-MM-dd'), content: '' })
+      <RecordEditorDrawer
+        open={drawerOpen}
+        date={activeDate}
+        onDateChange={nextDate => {
+          setActiveDate(nextDate)
+          setDisplayMonth(parseISO(nextDate))
+        }}
+        onClose={() => {
+          setDrawerOpen(false)
+          setActiveDate('')
+        }}
+        onDeleted={async () => {
           await fetchLogs(true)
-          setOpen(false)
-          setDraft('')
-          setSelectedDate(undefined)
-          setReady(false)
-          setLoadError('')
-          loadRequestRef.current += 1
         }}
       />
     </PageShell>

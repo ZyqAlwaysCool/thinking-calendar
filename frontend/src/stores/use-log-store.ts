@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { toast } from 'react-hot-toast'
 import { api, extractErrorMessage } from '@/lib/api'
 import { PAGE_TEXT } from '@/lib/constants'
+import { getNowIsoString } from '@/lib/utils'
 import { type ApiResponse, type Log, type LogState, type RecordResp, type SaveLogPayload } from '@/types'
 import { normalizeMarkdown } from '@/lib/markdown'
 
@@ -9,7 +10,7 @@ const mapRecord = (item: RecordResp): Log => ({
   id: item.record_id,
   date: item.date,
   content: normalizeMarkdown(item.content),
-  updatedAt: item.updatedAt || new Date().toISOString(),
+  updatedAt: item.updatedAt || getNowIsoString(),
   version: item.version ?? 0
 })
 
@@ -41,13 +42,15 @@ export const useLogStore = create<LogState>((set, get) => ({
       if (record !== null && record?.date !== date) {
         throw new Error(PAGE_TEXT.recordDateMismatch)
       }
-      const loaded: Log = record === null ? {
-        id: '',
-        date,
-        content: '',
-        updatedAt: new Date().toISOString(),
-        version: 0
-      } : mapRecord(record)
+      const loaded: Log = record === null
+        ? {
+            id: '',
+            date,
+            content: '',
+            updatedAt: getNowIsoString(),
+            version: 0
+          }
+        : mapRecord(record)
       set({ currentLog: loaded, loading: false })
       return loaded
     } catch (error) {
@@ -61,17 +64,21 @@ export const useLogStore = create<LogState>((set, get) => ({
     try {
       const trimmed = payload.content.trim()
       const current = get().currentLog
+      const targetByDate = get().logs.find(item => item.date === payload.date)
+      const deleteTargetId = current?.date === payload.date && current.id
+        ? current.id
+        : targetByDate?.id || ''
 
       if (!trimmed) {
-        if (current?.id) {
-          await api.delete<ApiResponse<unknown>>(`/records/${current.id}`)
+        if (deleteTargetId) {
+          await api.delete<ApiResponse<unknown>>(`/records/${deleteTargetId}`)
           set({
-            logs: get().logs.filter(item => item.id !== current.id),
+            logs: get().logs.filter(item => item.id !== deleteTargetId),
             currentLog: {
               id: '',
               date: payload.date,
               content: '',
-              updatedAt: new Date().toISOString(),
+              updatedAt: getNowIsoString(),
               version: 0
             },
             saving: false
@@ -84,7 +91,7 @@ export const useLogStore = create<LogState>((set, get) => ({
             id: '',
             date: payload.date,
             content: '',
-            updatedAt: new Date().toISOString(),
+            updatedAt: getNowIsoString(),
             version: 0
           },
           saving: false

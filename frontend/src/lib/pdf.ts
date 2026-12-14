@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf'
 import html2canvas from 'html2canvas'
+import { format, startOfToday } from 'date-fns'
 import { markdownToHtml } from './markdown'
 
 // Markdown 渲染样式 —— 确保 html2canvas 截图时有完整的排版效果
@@ -151,8 +152,7 @@ export const downloadBatchReportPdf = async (
     isFirstPage = false
   }
 
-  const now = new Date()
-  const dateLabel = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+  const dateLabel = format(startOfToday(), 'yyyyMMdd')
   doc.save(`批量导出报告_${dateLabel}.pdf`)
 }
 

@@ -1,5 +1,5 @@
 import { rest } from 'msw'
-import { format, parseISO } from 'date-fns'
+import { addDays, endOfMonth, format, formatISO, getDate, isSameMonth, parseISO, startOfToday } from 'date-fns'
 import raw from './data.json'
 import { PAGE_TEXT } from '@/lib/constants'
 import {
@@ -108,7 +108,7 @@ type AttendancePushMeta = {
 }
 let attendancePushMetaByMonth: Record<string, AttendancePushMeta> = {}
 if (attendanceSettings.last_pushed_month) {
-  const now = new Date().toISOString()
+  const now = formatISO(Date.now())
   attendancePushMetaByMonth = {
     [attendanceSettings.last_pushed_month]: {
       push_status: 'sent',
@@ -177,6 +177,7 @@ const toReportResp = (item: RawReport) => ({
   end_date: item.endDate,
   title: item.title,
   content: item.content,
+  abstract: '',
   confirmed: item.confirmed,
   template: item.template ?? 'formal',
   status: item.status ?? 'ready',
@@ -206,8 +207,8 @@ export const handlers = [
       return res(ctx.status(400), ctx.json(resp))
     }
     // mock 返回：用户名不存在视为注册场景，统一返回成功
-    const expireAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
-    const refreshExpireAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
+    const expireAt = formatISO(addDays(startOfToday(), 1))
+    const refreshExpireAt = formatISO(addDays(startOfToday(), 7))
     const resp: ApiResponse<{ access_token: string; expire_at: string; refresh_token: string; refresh_expire_at: string }> = {
       code: 0,
       msg: 'ok',
@@ -236,7 +237,7 @@ export const handlers = [
         username: 'demo',
         avatar: '',
         is_valid: true,
-        last_login_at: new Date().toISOString()
+        last_login_at: formatISO(Date.now())
       }
     }
     return res(ctx.status(200), ctx.json(resp))
@@ -264,7 +265,7 @@ export const handlers = [
   }),
 
   rest.post('/api/refresh', async (_req, res, ctx) => {
-    const expireAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    const expireAt = formatISO(addDays(startOfToday(), 1))
     const resp: ApiResponse<{ access_token: string; expire_at: string }> = {
       code: 0,
       msg: 'ok',
@@ -324,7 +325,7 @@ export const handlers = [
       const body = await req.json()
       const { date, content } = body as { date: string; content: string }
       const existing = logs.find(item => item.date === date)
-      const now = new Date().toISOString()
+      const now = formatISO(Date.now())
       const saved: RawLog = existing
         ? { ...existing, content, updatedAt: now, version: (existing.version ?? 1) + 1 }
         : { id: `rec_${Date.now()}`, date, content, updatedAt: now, version: 1 }
@@ -391,11 +392,11 @@ export const handlers = [
       end_date: string
       template: 'formal' | 'simple'
     }
-    const now = new Date()
+    const nowIso = formatISO(Date.now())
     const existing = reports.find(item =>
       item.period === period_type && item.startDate === start_date && item.endDate === end_date
     )
-    const reportId = existing?.id ?? `r${now.getTime()}`
+    const reportId = existing?.id ?? `r${Date.now()}`
     const startLabel = format(parseISO(start_date), 'yyyy年MM月dd日')
     const endLabel = format(parseISO(end_date), 'MM月dd日')
     const title =
@@ -418,8 +419,8 @@ export const handlers = [
       title,
       content,
       confirmed: false,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString()
+      createdAt: nowIso,
+      updatedAt: nowIso
     }
     if (existing) {
       existing.title = title
@@ -427,7 +428,7 @@ export const handlers = [
       existing.template = template
       existing.confirmed = false
       existing.status = 'ready'
-      existing.updatedAt = now.toISOString()
+      existing.updatedAt = nowIso
     } else {
       created.template = template
       created.status = 'ready'
@@ -445,7 +446,7 @@ export const handlers = [
     if (found) {
       found.content = content
       found.confirmed = false
-      found.updatedAt = new Date().toISOString()
+      found.updatedAt = formatISO(Date.now())
     }
     const resp: ApiResponse<null> = { code: 0, msg: 'ok', data: null }
     return res(ctx.status(200), ctx.json(resp))
@@ -473,7 +474,7 @@ export const handlers = [
     // 模拟优化：将反馈作为引用追加到内容开头
     found.content = `> 用户反馈：${feedback}\n\n${found.content}`
     found.confirmed = false
-    found.updatedAt = new Date().toISOString()
+    found.updatedAt = formatISO(Date.now())
     const resp: ApiResponse<string> = { code: 0, msg: 'ok', data: report_id }
     return res(ctx.status(200), ctx.json(resp))
   }),
@@ -485,20 +486,18 @@ export const handlers = [
     } catch {
       return res(ctx.status(500), ctx.json({ code: 500, msg: PAGE_TEXT.loadFail, data: null }))
     }
-    const month = req.url.searchParams.get('month') || format(new Date(), 'yyyy-MM')
-    const [yearStr, monthStr] = month.split('-')
-    const year = parseInt(yearStr, 10)
-    const mon = parseInt(monthStr, 10)
-    const daysInMonth = new Date(year, mon, 0).getDate()
-    const now = new Date()
-    const isCurrentMonth = now.getFullYear() === year && now.getMonth() + 1 === mon
-    const today = now.getDate()
+    const month = req.url.searchParams.get('month') || format(startOfToday(), 'yyyy-MM')
+    const monthStart = parseISO(`${month}-01`)
+    const daysInMonth = getDate(endOfMonth(monthStart))
+    const todayDate = startOfToday()
+    const isCurrentMonth = isSameMonth(todayDate, monthStart)
+    const todayDay = getDate(todayDate)
 
     const recordedSet = new Set(logs.map(item => item.date))
     const days = []
     let recordedCount = 0
     for (let d = 1; d <= daysInMonth; d++) {
-      if (isCurrentMonth && d > today) break
+      if (isCurrentMonth && d > todayDay) break
       const dateStr = `${month}-${String(d).padStart(2, '0')}`
       const hasRecord = recordedSet.has(dateStr)
       if (hasRecord) recordedCount++
@@ -521,6 +520,32 @@ export const handlers = [
         missing_days: missing,
         rate,
         days
+      }
+    }
+    return res(ctx.status(200), ctx.json(resp))
+  }),
+
+  rest.get('/api/dashboard/summary', async (_req, res, ctx) => {
+    try {
+      await loadLogs()
+    } catch {
+      return res(ctx.status(500), ctx.json({ code: 500, msg: PAGE_TEXT.loadFail, data: null }))
+    }
+    const latest = [
+      ...logs.map(item => item.updatedAt),
+      ...reports.map(item => item.updatedAt || item.createdAt)
+    ].sort().pop() || ''
+    const resp: ApiResponse<{
+      record_count: number
+      confirmed_reports: number
+      last_updated: string
+    }> = {
+      code: 0,
+      msg: 'ok',
+      data: {
+        record_count: logs.length,
+        confirmed_reports: reports.filter(item => item.confirmed).length,
+        last_updated: latest
       }
     }
     return res(ctx.status(200), ctx.json(resp))
@@ -557,7 +582,7 @@ export const handlers = [
 
   rest.post('/api/attendance/records/query', async (req, res, ctx) => {
     const body = await req.json()
-    const month = (body as { month?: string }).month || format(new Date(), 'yyyy-MM')
+    const month = (body as { month?: string }).month || format(startOfToday(), 'yyyy-MM')
     const records = attendanceRecords.filter(item => item.date.startsWith(month))
     const resp: ApiResponse<AttendanceRecordsQueryResp> = {
       code: 0,
@@ -633,14 +658,14 @@ export const handlers = [
       const resp: ApiResponse<null> = { code: 5011, msg: '补卡记录为空，无法推送', data: null }
       return res(ctx.status(400), ctx.json(resp))
     }
-    const now = new Date().toISOString()
+    const now = formatISO(Date.now())
     attendancePushMetaByMonth[month] = {
       push_status: 'sent',
       send_at: now,
       sent_at: now,
       error_msg: ''
     }
-    if (month === format(new Date(), 'yyyy-MM')) {
+    if (month === format(startOfToday(), 'yyyy-MM')) {
       attendanceSettings = {
         ...attendanceSettings,
         last_pushed_month: month

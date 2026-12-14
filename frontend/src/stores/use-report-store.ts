@@ -3,19 +3,26 @@ import { toast } from 'react-hot-toast'
 import { api, extractErrorMessage } from '@/lib/api'
 import { PAGE_TEXT } from '@/lib/constants'
 import { normalizeMarkdown } from '@/lib/markdown'
-import { type ApiResponse, type GenerateReportPayload, type Report } from '@/types'
+import {
+  type ApiResponse,
+  type GenerateReportPayload,
+  type Report,
+  type ReportPeriod,
+  type ReportStatus,
+  type ReportTemplate
+} from '@/types'
 
 type ReportResp = {
   report_id: string
-  period_type: 'week' | 'month' | 'year'
+  period_type: ReportPeriod
   start_date: string
   end_date: string
   title: string
   content: string
   abstract?: string
   confirmed: boolean
-  template: 'formal' | 'simple'
-  status: 'queued' | 'processing' | 'ready' | 'failed'
+  template: ReportTemplate
+  status: ReportStatus
   failed_reason?: string
   created_at: string
   updated_at: string
@@ -26,7 +33,7 @@ type ReportState = {
   loading: boolean
   generating: boolean
   refining: boolean
-  fetchReports: () => Promise<void>
+  fetchReports: (silent?: boolean) => Promise<void>
   generateReport: (payload: GenerateReportPayload) => Promise<Report>
   refineReport: (reportId: string, feedback: string) => Promise<Report>
   confirmReport: (payload: { id: string; content?: string }) => Promise<Report>
@@ -41,6 +48,7 @@ const mapReport = (item: ReportResp): Report => ({
   endDate: item.end_date,
   title: item.title,
   content: normalizeMarkdown(item.content),
+  abstract: item.abstract || '',
   confirmed: item.confirmed,
   createdAt: item.created_at,
   updatedAt: item.updated_at,
@@ -60,13 +68,14 @@ export const useReportStore = create<ReportState>((set, get) => ({
   loading: true,
   generating: false,
   refining: false,
-  fetchReports: async () => {
-    set({ loading: true })
+  fetchReports: async (silent = false) => {
+    if (!silent) set({ loading: true })
     try {
-      const periods: Array<ReportResp['period_type']> = ['week', 'month', 'year']
+      const periods: ReportPeriod[] = ['week', 'month', 'year']
       const list = await Promise.all(
         periods.map(period =>
-          api.get<ApiResponse<ReportResp[]>>('/reports', { params: { period_type: period } }).then(res => res.data.data || [])
+          api.get<ApiResponse<ReportResp[]>>('/reports', { params: { period_type: period } })
+            .then(res => res.data.data || [])
         )
       )
       const merged = list.flat().map(mapReport).sort((a, b) => (a.endDate < b.endDate ? 1 : -1))
@@ -89,7 +98,7 @@ export const useReportStore = create<ReportState>((set, get) => ({
       const res = await api.post<ApiResponse<string>>('/reports/generate', request)
       const reportId = res.data.data
 
-      // 生成占位拉取一次
+      // 先拉取占位状态以便列表及时响应
       try {
         const placeholder = await api.get<ApiResponse<ReportResp>>(`/reports/${reportId}`)
         const mapped = mapReport(placeholder.data.data)
@@ -97,7 +106,7 @@ export const useReportStore = create<ReportState>((set, get) => ({
           reports: [mapped, ...get().reports.filter(item => item.id !== mapped.id)]
         })
       } catch {
-        // 占位获取失败不影响后续轮询
+        // 占位拉取失败不影响后续轮询
       }
 
       const deadline = Date.now() + POLL_TIMEOUT_MS

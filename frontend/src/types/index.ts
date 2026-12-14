@@ -34,6 +34,10 @@ export type LogState = {
 
 export type ReportPeriod = 'week' | 'month' | 'year'
 
+export type ReportStatus = 'queued' | 'processing' | 'refine_queued' | 'ready' | 'failed'
+
+export type ReportTemplate = 'formal' | 'simple'
+
 export type Report = {
   id: string
   period: ReportPeriod
@@ -41,11 +45,12 @@ export type Report = {
   endDate: string
   title: string
   content: string
+  abstract?: string
   confirmed: boolean
   createdAt: string
   updatedAt: string
-  status: 'queued' | 'processing' | 'ready' | 'failed'
-  template: 'formal' | 'simple'
+  status: ReportStatus
+  template: ReportTemplate
   failedReason?: string
 }
 
@@ -139,7 +144,7 @@ export type GenerateReportPayload = {
   period: ReportPeriod
   startDate: string
   endDate: string
-  template: 'formal' | 'simple'
+  template: ReportTemplate
 }
 
 export type SaveLogPayload = {
@@ -179,6 +184,12 @@ export type MonthDashboard = {
   days: MonthDay[]
 }
 
+export type DashboardSummary = {
+  recordCount: number
+  confirmedReports: number
+  lastUpdated: string
+}
+
 export type UserSettings = {
   userId: string
   reportTemplateWeek: string
@@ -195,4 +206,11 @@ export type ConfirmDeleteProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => Promise<void>
+}
+
+export type QuickTemplateOption = {
+  id: string
+  label: string
+  description: string
+  content: string
 }

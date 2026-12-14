@@ -16,14 +16,15 @@
 
 body {
   background-color: #fafafa;
-  color: #1f2937;
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: #18181b;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .dark body {
-  background-color: #030712;
-  color: #f3f4f6;
+  background-color: #09090b;
+  color: #f4f4f5;
 }
 
 a {
@@ -32,59 +33,221 @@ a {
 }
 
 ::selection {
-  background: #d1d5db;
-  color: #111827;
+  background: #e4e4e7;
+  color: #09090b;
+}
+
+.dark ::selection {
+  background: #3f3f46;
+  color: #fafafa;
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d1d5db;
-  border-radius: 12px;
+  background: #d4d4d8;
+  border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #3f3f46;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.tiptap-content ul {
-  list-style: disc;
-  padding-left: 1.25rem;
-  margin: 0.5rem 0;
+/* 编辑器排版样式 */
+.tiptap-content {
+  line-height: 1.8;
+  font-size: 15px;
 }
 
-.tiptap-content ol {
-  list-style: decimal;
-  padding-left: 1.25rem;
-  margin: 0.5rem 0;
+.tiptap-content .ProseMirror {
+  outline: none;
+  min-height: inherit;
+}
+
+.tiptap-content .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: #a1a1aa;
+}
+
+.dark .tiptap-content .ProseMirror p.is-editor-empty:first-child::before {
+  color: #52525b;
+}
+
+.tiptap-content h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 1.25rem 0 0.6rem;
 }
 
 .tiptap-content h2 {
-  font-size: 1.375rem;
-  font-weight: 700;
-  margin: 1rem 0 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 1.15rem 0 0.5rem;
 }
 
 .tiptap-content h3 {
-  font-size: 1.125rem;
+  font-size: 1.05rem;
   font-weight: 600;
-  margin: 0.75rem 0 0.4rem;
-}
-
-
-.tiptap-content {
-  line-height: 1.75;
+  margin: 0.9rem 0 0.4rem;
 }
 
 .tiptap-content p {
   margin: 0.45rem 0;
 }
 
-.tiptap-content blockquote {
-  margin: 0.75rem 0;
-  border-left: 2px solid #d1d5db;
-  padding-left: 1rem;
-  color: #6b7280;
+.tiptap-content ul {
+  list-style: disc;
+  padding-left: 1.35rem;
+  margin: 0.5rem 0;
 }
+
+.tiptap-content ol {
+  list-style: decimal;
+  padding-left: 1.35rem;
+  margin: 0.5rem 0;
+}
+
+.tiptap-content li {
+  margin: 0.2rem 0;
+}
+
+.tiptap-content blockquote {
+  margin: 0.85rem 0;
+  border-left: 2px solid #d4d4d8;
+  padding: 0.15rem 0 0.15rem 1rem;
+  color: #71717a;
+}
+
+.dark .tiptap-content blockquote {
+  border-left-color: #3f3f46;
+  color: #a1a1aa;
+}
+
+.tiptap-content code {
+  border-radius: 6px;
+  background-color: #f4f4f5;
+  padding: 0.15rem 0.4rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875em;
+}
+
+.dark .tiptap-content code {
+  background-color: #27272a;
+}
+
+.tiptap-content pre {
+  margin: 0.75rem 0;
+  border-radius: 12px;
+  background-color: #f4f4f5;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+}
+
+.dark .tiptap-content pre {
+  background-color: #18181b;
+}
+
+.tiptap-content pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.tiptap-content hr {
+  margin: 1.25rem 0;
+  border: 0;
+  border-top: 1px solid #e4e4e7;
+}
+
+.dark .tiptap-content hr {
+  border-top-color: #27272a;
+}
+
+/* 登录页背景微动效（纯 CSS 合成层，低开销） */
+@keyframes tc-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -14px, 0) scale(1.03);
+  }
+}
+
+@keyframes tc-float-reverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+}
+
+@keyframes tc-pulse-tile {
+  0%, 100% {
+    opacity: 0.16;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes tc-card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.tc-login-grid {
+  background-image:
+    linear-gradient(to right, rgba(24, 24, 27, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(24, 24, 27, 0.05) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.dark .tc-login-grid {
+  background-image:
+    linear-gradient(to right, rgba(250, 250, 250, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(250, 250, 250, 0.05) 1px, transparent 1px);
+}
+
+.tc-animate-float {
+  animation: tc-float-slow 9s ease-in-out infinite;
+}
+
+.tc-animate-float-reverse {
+  animation: tc-float-reverse 11s ease-in-out infinite;
+}
+
+.tc-animate-tile {
+  animation: tc-pulse-tile 5.5s ease-in-out infinite;
+}
+
+.tc-animate-enter {
+  animation: tc-card-enter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-animate-float,
+  .tc-animate-float-reverse,
+  .tc-animate-tile,
+  .tc-animate-enter {
+    animation: none;
+  }
+}
+

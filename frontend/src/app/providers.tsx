@@ -1,63 +1,46 @@
 'use client'
 
-import { ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { Toaster } from 'react-hot-toast'
 import { MswProvider } from '@/components/msw-provider'
-
-const DARK_MODE_KEY = 'tc_dark_mode'
+import { useThemeStore } from '@/stores/use-theme-store'
 
 type Props = {
   children: ReactNode
 }
 
-const applyDarkMode = (enabled: boolean) => {
-  const root = document.documentElement
-  if (enabled) {
-    root.classList.add('dark')
-  } else {
-    root.classList.remove('dark')
-  }
-}
-
-const getInitialDarkMode = (): boolean => {
-  if (typeof window === 'undefined') return false
-  const stored = localStorage.getItem(DARK_MODE_KEY)
-  if (stored !== null) return stored === 'true'
-  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-}
-
 export const useDarkMode = () => {
-  const [dark, setDark] = useState(false)
-
-  useEffect(() => {
-    setDark(getInitialDarkMode())
-  }, [])
-
-  useEffect(() => {
-    applyDarkMode(dark)
-  }, [dark])
-
-  const toggle = () => {
-    setDark(prev => {
-      const next = !prev
-      localStorage.setItem(DARK_MODE_KEY, String(next))
-      return next
-    })
-  }
-
-  return { dark, toggle }
+  const { dark, toggleTheme, setDark } = useThemeStore()
+  return { dark, toggle: toggleTheme, setDark }
 }
 
 export const Providers = ({ children }: Props) => {
+  const initTheme = useThemeStore(state => state.initTheme)
+  const dark = useThemeStore(state => state.dark)
+
   useEffect(() => {
-    applyDarkMode(getInitialDarkMode())
-  }, [])
+    initTheme()
+  }, [initTheme])
 
   return (
     <>
       <MswProvider />
       {children}
-      <Toaster position="top-center" />
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          duration: 2600,
+          style: {
+            borderRadius: '12px',
+            background: dark ? '#18181b' : '#18181b',
+            color: '#fafafa',
+            border: dark ? '1px solid #27272a' : '1px solid #27272a',
+            fontSize: '13px',
+            padding: '10px 14px',
+            boxShadow: '0 12px 32px -8px rgba(0, 0, 0, 0.25)'
+          }
+        }}
+      />
     </>
   )
 }

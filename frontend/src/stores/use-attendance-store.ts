@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { format } from 'date-fns'
 import { toast } from 'react-hot-toast'
 import { api, extractErrorMessage } from '@/lib/api'
 import { ATTENDANCE_TEXT } from '@/lib/constants'
+import { getCurrentMonthString } from '@/lib/utils'
 import {
   type ApiResponse,
   type AttendancePushHistoryItem,
@@ -71,7 +71,7 @@ export const useAttendanceStore = create<AttendanceState>((set, get) => ({
   records: [],
   summary: defaultSummary,
   history: [],
-  month: format(new Date(), 'yyyy-MM'),
+  month: getCurrentMonthString(),
   loadingSettings: true,
   loadingRecords: true,
   loadingHistory: true,
@@ -189,7 +189,7 @@ export const useAttendanceStore = create<AttendanceState>((set, get) => ({
         type: payload.type,
         note: payload.note
       })
-      const targetMonth = get().month || format(new Date(), 'yyyy-MM')
+      const targetMonth = get().month || getCurrentMonthString()
       await get().fetchRecords(targetMonth, true)
       await get().fetchHistory()
       set({ savingRecord: false })
@@ -205,7 +205,7 @@ export const useAttendanceStore = create<AttendanceState>((set, get) => ({
     set({ deletingRecord: true })
     try {
       await api.post<ApiResponse<unknown>>('/attendance/records/delete', { id: recordId })
-      const targetMonth = get().month || format(new Date(), 'yyyy-MM')
+      const targetMonth = get().month || getCurrentMonthString()
       await get().fetchRecords(targetMonth, true)
       await get().fetchHistory()
       set({ deletingRecord: false })
