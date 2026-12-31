@@ -31,7 +31,13 @@ const (
 	defaultMailTimeout = 10 * time.Second
 	defaultMailTLSMode = "ssl"
 	mailSendLimit      = 20
+	mailSendMaxRetries = 3
 )
+
+var mailRetryDelays = []time.Duration{
+	1 * time.Second,
+	3 * time.Second,
+}
 
 type MailSendInput struct {
 	To          string
@@ -82,6 +88,7 @@ type mailService struct {
 	*Service
 	mailRepo   repository.MailRepository
 	smtpConfig smtpConfig
+	sendFunc   func(job *model.MailJob, cfg smtpConfig) (smtpSendResult, error)
 }
 
 // 创建邮件任务
@@ -142,9 +149,19 @@ func (s *mailService) ProcessPending(ctx context.Context, now time.Time) error {
 		if !ok {
 			continue
 		}
-		if err := s.sendSMTP(job, config); err != nil {
-			s.logger.Error("发送邮件失败", zap.String("mail_id", job.ID), zap.Error(err))
-			_ = s.mailRepo.UpdateMailJobStatus(ctx, job.ID, MailStatusFailed, nil, err.Error())
+		sendResult, err := s.sendSMTPWithRetry(ctx, job, config)
+		if err != nil {
+			s.logger.Error(
+				"发送邮件失败",
+				zap.String("mail_id", job.ID),
+				zap.String("remote_addr", sendResult.remoteAddr),
+				zap.String("auth_method", sendResult.authMethod),
+				zap.Int("attempts", sendResult.attempts),
+				zap.Error(err),
+			)
+			if updateErr := s.mailRepo.UpdateMailJobStatus(ctx, job.ID, MailStatusFailed, nil, err.Error()); updateErr != nil {
+				s.logger.Error("更新邮件失败状态失败", zap.String("mail_id", job.ID), zap.Error(updateErr))
+			}
 			continue
 		}
 		sentAt := time.Now()
@@ -168,18 +185,80 @@ func (s *mailService) ListMailJobsByBiz(ctx context.Context, userID string, bizT
 	return jobs, nil
 }
 
-func (s *mailService) sendSMTP(job *model.MailJob, cfg smtpConfig) error {
+type smtpSendResult struct {
+	remoteAddr string
+	authMethod string
+	attempts   int
+}
+
+func (s *mailService) sendSMTPWithRetry(ctx context.Context, job *model.MailJob, cfg smtpConfig) (smtpSendResult, error) {
+	sender := s.sendSMTP
+	if s.sendFunc != nil {
+		sender = s.sendFunc
+	}
+	var lastResult smtpSendResult
+	var lastErr error
+	for attempt := 1; attempt <= mailSendMaxRetries; attempt++ {
+		result, err := sender(job, cfg)
+		result.attempts = attempt
+		lastResult = result
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+		if attempt >= mailSendMaxRetries {
+			break
+		}
+		delay := retryDelayForAttempt(attempt)
+		s.logger.Warn(
+			"发送邮件失败，准备重试",
+			zap.String("mail_id", job.ID),
+			zap.String("remote_addr", result.remoteAddr),
+			zap.String("auth_method", result.authMethod),
+			zap.Int("attempt", attempt),
+			zap.Duration("retry_after", delay),
+			zap.Error(err),
+		)
+		if waitErr := waitWithContext(ctx, delay); waitErr != nil {
+			return lastResult, lastErr
+		}
+	}
+	return lastResult, lastErr
+}
+
+func retryDelayForAttempt(attempt int) time.Duration {
+	idx := attempt - 1
+	if idx >= 0 && idx < len(mailRetryDelays) {
+		return mailRetryDelays[idx]
+	}
+	return mailRetryDelays[len(mailRetryDelays)-1]
+}
+
+func waitWithContext(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (s *mailService) sendSMTP(job *model.MailJob, cfg smtpConfig) (smtpSendResult, error) {
 	if cfg.host == "" || cfg.username == "" || cfg.password == "" || cfg.fromEmail == "" {
-		return errors.New("SMTP 配置不完整")
+		return smtpSendResult{}, errors.New("SMTP 配置不完整")
 	}
 	addr := fmt.Sprintf("%s:%d", cfg.host, cfg.port)
-	auth := smtp.PlainAuth("", cfg.username, cfg.password, cfg.host)
 	message := buildMailMessage(cfg.fromName, cfg.fromEmail, job.To, job.Subject, job.ContentType, job.Content)
 
 	if cfg.tlsMode == "starttls" {
-		return sendWithStartTLS(addr, cfg.host, cfg.timeout, auth, cfg.fromEmail, job.To, message)
+		return sendWithStartTLS(addr, cfg, job.To, message)
 	}
-	return sendWithSSL(addr, cfg.host, cfg.timeout, auth, cfg.fromEmail, job.To, message)
+	return sendWithSSL(addr, cfg, job.To, message)
 }
 
 func buildMailMessage(fromName string, fromEmail string, to string, subject string, contentType string, body string) []byte {
@@ -203,77 +282,138 @@ func buildMailMessage(fromName string, fromEmail string, to string, subject stri
 	return []byte(strings.Join(headers, "\r\n") + body)
 }
 
-func sendWithSSL(addr string, host string, timeout time.Duration, auth smtp.Auth, from string, to string, message []byte) error {
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host})
+func sendWithSSL(addr string, cfg smtpConfig, to string, message []byte) (smtpSendResult, error) {
+	dialer := &net.Dialer{Timeout: cfg.timeout}
+	conn, err := tls.DialWithDialer(dialer, "tcp4", addr, &tls.Config{ServerName: cfg.host})
 	if err != nil {
-		return err
+		return smtpSendResult{}, err
 	}
 	defer conn.Close()
 
-	client, err := smtp.NewClient(conn, host)
+	result := smtpSendResult{remoteAddr: conn.RemoteAddr().String()}
+	if err := conn.SetDeadline(time.Now().Add(cfg.timeout)); err != nil {
+		return result, err
+	}
+	client, err := smtp.NewClient(conn, cfg.host)
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer client.Quit()
 
-	if err := client.Auth(auth); err != nil {
-		return err
-	}
-	if err := client.Mail(from); err != nil {
-		return err
-	}
-	if err := client.Rcpt(to); err != nil {
-		return err
-	}
-	writer, err := client.Data()
-	if err != nil {
-		return err
-	}
-	if _, err := writer.Write(message); err != nil {
-		_ = writer.Close()
-		return err
-	}
-	return writer.Close()
+	authMethod, err := deliverSMTPMessage(client, cfg, to, message)
+	result.authMethod = authMethod
+	return result, err
 }
 
-func sendWithStartTLS(addr string, host string, timeout time.Duration, auth smtp.Auth, from string, to string, message []byte) error {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+func sendWithStartTLS(addr string, cfg smtpConfig, to string, message []byte) (smtpSendResult, error) {
+	conn, err := net.DialTimeout("tcp4", addr, cfg.timeout)
 	if err != nil {
-		return err
+		return smtpSendResult{}, err
 	}
 	defer conn.Close()
 
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		return err
+	result := smtpSendResult{remoteAddr: conn.RemoteAddr().String()}
+	if err := conn.SetDeadline(time.Now().Add(cfg.timeout)); err != nil {
+		return result, err
 	}
-	client, err := smtp.NewClient(conn, host)
+	client, err := smtp.NewClient(conn, cfg.host)
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer client.Quit()
 
-	if err := client.StartTLS(&tls.Config{ServerName: host}); err != nil {
-		return err
+	if err := client.StartTLS(&tls.Config{ServerName: cfg.host}); err != nil {
+		return result, err
 	}
+	authMethod, err := deliverSMTPMessage(client, cfg, to, message)
+	result.authMethod = authMethod
+	return result, err
+}
+
+func deliverSMTPMessage(client *smtp.Client, cfg smtpConfig, to string, message []byte) (string, error) {
+	auth, authMethod := selectSMTPAuth(client, cfg)
 	if err := client.Auth(auth); err != nil {
-		return err
+		return authMethod, err
 	}
-	if err := client.Mail(from); err != nil {
-		return err
+	if err := client.Mail(cfg.fromEmail); err != nil {
+		return authMethod, err
 	}
 	if err := client.Rcpt(to); err != nil {
-		return err
+		return authMethod, err
 	}
 	writer, err := client.Data()
 	if err != nil {
-		return err
+		return authMethod, err
 	}
 	if _, err := writer.Write(message); err != nil {
 		_ = writer.Close()
-		return err
+		return authMethod, err
 	}
-	return writer.Close()
+	return authMethod, writer.Close()
+}
+
+// 按服务端 EHLO 声明优先选择 AUTH LOGIN，不支持时回退 AUTH PLAIN
+func selectSMTPAuth(client *smtp.Client, cfg smtpConfig) (smtp.Auth, string) {
+	hasLogin := false
+	hasPlain := false
+	if ok, param := client.Extension("AUTH"); ok {
+		for _, mech := range strings.Fields(strings.ToUpper(param)) {
+			switch mech {
+			case "LOGIN":
+				hasLogin = true
+			case "PLAIN":
+				hasPlain = true
+			}
+		}
+	}
+	if hasLogin || !hasPlain {
+		return newLoginAuth(cfg.username, cfg.password, cfg.host), "LOGIN"
+	}
+	return smtp.PlainAuth("", cfg.username, cfg.password, cfg.host), "PLAIN"
+}
+
+type loginAuth struct {
+	username string
+	password string
+	host     string
+}
+
+// 创建 SMTP AUTH LOGIN 认证器
+func newLoginAuth(username string, password string, host string) smtp.Auth {
+	return &loginAuth{
+		username: username,
+		password: password,
+		host:     host,
+	}
+}
+
+func isLocalSMTPServer(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
+}
+
+func (a *loginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && !isLocalSMTPServer(server.Name) {
+		return "", nil, errors.New("未加密连接禁止使用 AUTH LOGIN")
+	}
+	if server.Name != a.host {
+		return "", nil, errors.New("SMTP 主机名不匹配")
+	}
+	return "LOGIN", nil, nil
+}
+
+func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	challenge := strings.ToLower(strings.TrimSpace(string(fromServer)))
+	switch {
+	case strings.Contains(challenge, "username") || strings.Contains(challenge, "user"):
+		return []byte(a.username), nil
+	case strings.Contains(challenge, "password") || strings.Contains(challenge, "pass"):
+		return []byte(a.password), nil
+	default:
+		return nil, fmt.Errorf("未知的 AUTH LOGIN 质询: %s", strings.TrimSpace(string(fromServer)))
+	}
 }
 
 func loadSmtpConfig(config *viper.Viper) smtpConfig {

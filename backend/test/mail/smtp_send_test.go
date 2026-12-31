@@ -3,6 +3,7 @@ package mail_test
 import (
 	"backend/pkg/config"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"mime"
 	"net"
@@ -41,15 +42,14 @@ func TestSendSMTPReal(t *testing.T) {
 	body := "补卡系统邮件发送测试"
 	message := buildMailMessage(cfg.FromName, cfg.FromEmail, to, subject, body)
 	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
-	auth := smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
 
 	if cfg.TLSMode == "starttls" {
-		if err := sendWithStartTLS(addr, cfg.Host, cfg.Timeout, auth, cfg.FromEmail, to, message); err != nil {
+		if err := sendWithStartTLS(addr, cfg, to, message); err != nil {
 			t.Fatalf("%v", err)
 		}
 		return
 	}
-	if err := sendWithSSL(addr, cfg.Host, cfg.Timeout, auth, cfg.FromEmail, to, message); err != nil {
+	if err := sendWithSSL(addr, cfg, to, message); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -71,24 +71,54 @@ func buildMailMessage(fromName string, fromEmail string, to string, subject stri
 	return []byte(strings.Join(headers, "\r\n") + body)
 }
 
-func sendWithSSL(addr string, host string, timeout time.Duration, auth smtp.Auth, from string, to string, message []byte) error {
-	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host})
+func sendWithSSL(addr string, cfg config.MailSMTPConfig, to string, message []byte) error {
+	dialer := &net.Dialer{Timeout: cfg.Timeout}
+	conn, err := tls.DialWithDialer(dialer, "tcp4", addr, &tls.Config{ServerName: cfg.Host})
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	client, err := smtp.NewClient(conn, host)
+	if err := conn.SetDeadline(time.Now().Add(cfg.Timeout)); err != nil {
+		return err
+	}
+	client, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		return err
 	}
 	defer client.Quit()
 
+	return deliverTestMail(client, cfg, to, message)
+}
+
+func sendWithStartTLS(addr string, cfg config.MailSMTPConfig, to string, message []byte) error {
+	conn, err := net.DialTimeout("tcp4", addr, cfg.Timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	if err := conn.SetDeadline(time.Now().Add(cfg.Timeout)); err != nil {
+		return err
+	}
+	client, err := smtp.NewClient(conn, cfg.Host)
+	if err != nil {
+		return err
+	}
+	defer client.Quit()
+
+	if err := client.StartTLS(&tls.Config{ServerName: cfg.Host}); err != nil {
+		return err
+	}
+	return deliverTestMail(client, cfg, to, message)
+}
+
+func deliverTestMail(client *smtp.Client, cfg config.MailSMTPConfig, to string, message []byte) error {
+	auth := selectTestAuth(client, cfg)
 	if err := client.Auth(auth); err != nil {
 		return err
 	}
-	if err := client.Mail(from); err != nil {
+	if err := client.Mail(cfg.FromEmail); err != nil {
 		return err
 	}
 	if err := client.Rcpt(to); err != nil {
@@ -105,41 +135,56 @@ func sendWithSSL(addr string, host string, timeout time.Duration, auth smtp.Auth
 	return writer.Close()
 }
 
-func sendWithStartTLS(addr string, host string, timeout time.Duration, auth smtp.Auth, from string, to string, message []byte) error {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
-	if err != nil {
-		return err
+func selectTestAuth(client *smtp.Client, cfg config.MailSMTPConfig) smtp.Auth {
+	hasLogin := false
+	hasPlain := false
+	if ok, param := client.Extension("AUTH"); ok {
+		for _, mech := range strings.Fields(strings.ToUpper(param)) {
+			switch mech {
+			case "LOGIN":
+				hasLogin = true
+			case "PLAIN":
+				hasPlain = true
+			}
+		}
 	}
-	defer conn.Close()
+	if hasLogin || !hasPlain {
+		return &testLoginAuth{
+			username: cfg.Username,
+			password: cfg.Password,
+			host:     cfg.Host,
+		}
+	}
+	return smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)
+}
 
-	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
-		return err
-	}
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return err
-	}
-	defer client.Quit()
+type testLoginAuth struct {
+	username string
+	password string
+	host     string
+}
 
-	if err := client.StartTLS(&tls.Config{ServerName: host}); err != nil {
-		return err
+func (a *testLoginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if !server.TLS && server.Name != "localhost" && server.Name != "127.0.0.1" && server.Name != "::1" {
+		return "", nil, errors.New("未加密连接禁止使用 AUTH LOGIN")
 	}
-	if err := client.Auth(auth); err != nil {
-		return err
+	if server.Name != a.host {
+		return "", nil, errors.New("SMTP 主机名不匹配")
 	}
-	if err := client.Mail(from); err != nil {
-		return err
+	return "LOGIN", nil, nil
+}
+
+func (a *testLoginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
 	}
-	if err := client.Rcpt(to); err != nil {
-		return err
+	challenge := strings.ToLower(strings.TrimSpace(string(fromServer)))
+	switch {
+	case strings.Contains(challenge, "username") || strings.Contains(challenge, "user"):
+		return []byte(a.username), nil
+	case strings.Contains(challenge, "password") || strings.Contains(challenge, "pass"):
+		return []byte(a.password), nil
+	default:
+		return nil, fmt.Errorf("未知的 AUTH LOGIN 质询: %s", strings.TrimSpace(string(fromServer)))
 	}
-	writer, err := client.Data()
-	if err != nil {
-		return err
-	}
-	if _, err := writer.Write(message); err != nil {
-		_ = writer.Close()
-		return err
-	}
-	return writer.Close()
 }

@@ -72,34 +72,34 @@ func (t *TaskServer) Start(ctx context.Context) error {
 	// 	t.log.Error("检查用户任务失败", zap.Error(err))
 	// }
 
-	_, err = t.scheduler.CronWithSeconds("0/5 * * * * *").Do(func() {
+	_, err = t.scheduler.CronWithSeconds("0/5 * * * * *").SingletonMode().Do(func() {
 		err := t.reportTask.ProcessReportQueue(ctx)
 		if err != nil {
-			t.log.Error("report task failed", zap.Error(err))
+			t.log.Error("处理报告队列任务失败", zap.Error(err))
 		}
 	})
 	if err != nil {
-		t.log.Error("report task failed", zap.Error(err))
+		t.log.Error("注册报告队列定时任务失败", zap.Error(err))
 	}
 
-	_, err = t.scheduler.CronWithSeconds("0 0 9 * * *").Do(func() {
+	_, err = t.scheduler.CronWithSeconds("0 0 9 * * *").SingletonMode().Do(func() {
 		err := t.attendanceTask.ProcessAttendancePush(ctx)
 		if err != nil {
-			t.log.Error("attendance task failed", zap.Error(err))
+			t.log.Error("处理补卡推送任务失败", zap.Error(err))
 		}
 	})
 	if err != nil {
-		t.log.Error("attendance task failed", zap.Error(err))
+		t.log.Error("注册补卡推送定时任务失败", zap.Error(err))
 	}
 
-	_, err = t.scheduler.CronWithSeconds("0/5 * * * * *").Do(func() {
+	_, err = t.scheduler.CronWithSeconds("0/5 * * * * *").SingletonMode().Do(func() {
 		err := t.mailTask.ProcessMailQueue(ctx)
 		if err != nil {
-			t.log.Error("mail task failed", zap.Error(err))
+			t.log.Error("处理邮件队列任务失败", zap.Error(err))
 		}
 	})
 	if err != nil {
-		t.log.Error("mail task failed", zap.Error(err))
+		t.log.Error("注册邮件队列定时任务失败", zap.Error(err))
 	}
 
 	t.scheduler.StartBlocking()
